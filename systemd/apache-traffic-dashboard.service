@@ -1,0 +1,16 @@
+[Unit]
+Description=Apache Traffic Monitor dashboard
+After=network-online.target postgresql.service
+
+[Service]
+User=apache-traffic
+Group=apache-traffic
+WorkingDirectory=/opt/apache-traffic
+Environment=APACHE_TRAFFIC_CONFIG=/etc/apache-traffic/config.env
+# DASH_HOST / DASH_PORT come from the config file
+EnvironmentFile=/etc/apache-traffic/config.env
+ExecStart=/opt/apache-traffic/venv/bin/gunicorn -w 2 -b ${DASH_HOST}:${DASH_PORT} dashboard:app
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

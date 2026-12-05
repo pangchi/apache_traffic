@@ -1,0 +1,335 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ title }}</title>
+<script src="static/chart.umd.min.js"></script>
+<style>
+  :root {
+    --bg: #0f1216; --panel: #171b21; --panel2: #1d222a; --line: #2a313b;
+    --text: #e6e9ee; --muted: #8b95a3; --accent: #4fb3a9; --warn: #e0a84a; --bad: #e0695a;
+    --s1: #4fb3a9; --s2: #6c8fe0; --s3: #d58bd0; --s4: #e0a84a; --s5: #9bc26a; --s6: #5d6673;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  header { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between;
+           padding: 14px 20px; border-bottom: 1px solid var(--line); position: sticky; top: 0;
+           background: rgba(15,18,22,.95); backdrop-filter: blur(6px); z-index: 5; }
+  h1 { font-size: 17px; margin: 0; font-weight: 600; letter-spacing: .2px; }
+  h1 small { color: var(--muted); font-weight: 400; font-size: 12px; margin-left: 6px; }
+  .controls { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  .seg button { background: transparent; color: var(--muted); border: 0; padding: 6px 12px; cursor: pointer; font: inherit; }
+  .seg button.on { background: var(--panel2); color: var(--text); }
+  select, input[type=search] { background: var(--panel); color: var(--text); border: 1px solid var(--line);
+           border-radius: 8px; padding: 6px 10px; font: inherit; }
+  .live { color: var(--muted); font-size: 12px; display: flex; gap: 6px; align-items: center; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+  .dot.err { background: var(--bad); }
+  main { padding: 18px 20px 40px; max-width: 1400px; margin: 0 auto; }
+  .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-bottom: 16px; }
+  .kpi { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
+  .kpi .l { color: var(--muted); font-size: 12px; }
+  .kpi .v { font-size: 22px; font-weight: 600; margin-top: 2px; font-variant-numeric: tabular-nums; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; margin-bottom: 16px; }
+  .card h2 { font-size: 14px; margin: 0 0 10px; font-weight: 600; display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+  .card h2 span { color: var(--muted); font-weight: 400; font-size: 12px; }
+  .chart { position: relative; height: 260px; }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th, td { text-align: left; padding: 8px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  th { color: var(--muted); font-weight: 500; font-size: 12px; cursor: pointer; user-select: none; }
+  th.num, td.num { text-align: right; }
+  tbody tr.click { cursor: pointer; }
+  tbody tr.click:hover { background: var(--panel2); }
+  .wrap { overflow-x: auto; }
+  .bar { height: 6px; border-radius: 3px; background: var(--panel2); min-width: 80px; overflow: hidden; }
+  .bar i { display: block; height: 100%; background: var(--accent); }
+  .ident { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
+  .muted { color: var(--muted); }
+  .bad { color: var(--bad); } .warn { color: var(--warn); }
+  .empty { color: var(--muted); text-align: center; padding: 30px 0; }
+  .banner { background: #3a1f1c; border: 1px solid var(--bad); color: #f2c1ba; padding: 10px 14px; border-radius: 8px; margin-bottom: 14px; display: none; }
+  /* detail drawer */
+  .scrim { position: fixed; inset: 0; background: rgba(0,0,0,.5); display: none; z-index: 10; }
+  .drawer { position: fixed; top: 0; right: 0; bottom: 0; width: min(860px, 100%); background: var(--bg);
+            border-left: 1px solid var(--line); transform: translateX(100%); transition: transform .2s; z-index: 11; overflow-y: auto; }
+  .drawer.open { transform: none; } .scrim.open { display: block; }
+  .drawer header { position: sticky; }
+  .drawer .body { padding: 16px 20px 40px; }
+  .x { background: transparent; border: 1px solid var(--line); color: var(--text); border-radius: 8px; padding: 6px 12px; cursor: pointer; font: inherit; }
+  .pills { display: flex; gap: 8px; flex-wrap: wrap; }
+  .pill { border: 1px solid var(--line); border-radius: 999px; padding: 4px 10px; font-size: 12px; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  @media (max-width: 760px) { .grid2 { grid-template-columns: 1fr; } main { padding: 12px; } header { padding: 12px; } .kpi .v { font-size: 19px; } }
+  td.path { max-width: 380px; overflow: hidden; text-overflow: ellipsis; font-family: ui-monospace, Menlo, monospace; font-size: 12px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>{{ title }}<small>v{{ version }}</small></h1>
+  <div class="controls">
+    <div class="seg" id="ranges">
+      <button data-r="1h">1h</button><button data-r="24h" class="on">24h</button>
+      <button data-r="7d">7d</button><button data-r="30d">30d</button>
+    </div>
+    <select id="vhost"><option value="">All sites</option></select>
+    <label class="live"><input type="checkbox" id="auto" checked> <span class="dot" id="dot"></span> <span id="updated">Auto-refresh</span></label>
+  </div>
+</header>
+
+<main>
+  <div class="banner" id="banner"></div>
+  <div class="kpis">
+    <div class="kpi"><div class="l">Data out</div><div class="v" id="k_out">–</div></div>
+    <div class="kpi"><div class="l">Data in</div><div class="v" id="k_in">–</div></div>
+    <div class="kpi"><div class="l">Requests</div><div class="v" id="k_req">–</div></div>
+    <div class="kpi"><div class="l">Users</div><div class="v" id="k_users">–</div></div>
+    <div class="kpi"><div class="l">Error rate (4xx/5xx)</div><div class="v" id="k_err">–</div></div>
+    <div class="kpi"><div class="l">Avg response</div><div class="v" id="k_ms">–</div></div>
+  </div>
+
+  <div class="card">
+    <h2>Bandwidth by user <span id="bucketNote"></span></h2>
+    <div class="chart"><canvas id="c_top"></canvas></div>
+  </div>
+
+  <div class="card">
+    <h2>Users <input type="search" id="filter" placeholder="Filter user / IP…"></h2>
+    <div class="wrap">
+      <table id="users">
+        <thead><tr>
+          <th data-k="ident">User / IP</th>
+          <th data-k="total" class="num">Total</th>
+          <th></th>
+          <th data-k="bytes_out" class="num">Out</th>
+          <th data-k="bytes_in" class="num">In</th>
+          <th data-k="requests" class="num">Requests</th>
+          <th data-k="errors" class="num">Errors</th>
+          <th data-k="avg_ms" class="num">Avg ms</th>
+          <th data-k="last_seen">Last seen</th>
+        </tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </div>
+</main>
+
+<div class="scrim" id="scrim"></div>
+<aside class="drawer" id="drawer">
+  <header><h1 class="ident" id="d_title">–</h1><button class="x" id="d_close">Close</button></header>
+  <div class="body">
+    <div class="kpis">
+      <div class="kpi"><div class="l">Data out</div><div class="v" id="d_out">–</div></div>
+      <div class="kpi"><div class="l">Data in</div><div class="v" id="d_in">–</div></div>
+      <div class="kpi"><div class="l">Requests</div><div class="v" id="d_req">–</div></div>
+    </div>
+    <div class="card"><h2>Traffic over time</h2><div class="chart"><canvas id="c_user"></canvas></div></div>
+    <div class="card"><h2>Status codes</h2><div class="pills" id="d_status"></div></div>
+    <div class="grid2">
+      <div class="card"><h2>Top paths <span>by bytes</span></h2><div class="wrap"><table id="d_paths"><thead><tr>
+        <th>Path</th><th class="num">Req</th><th class="num">Out</th><th class="num">Avg ms</th></tr></thead><tbody></tbody></table></div></div>
+      <div class="card"><h2>Source IPs</h2><div class="wrap"><table id="d_ips"><thead><tr>
+        <th>IP</th><th class="num">Requests</th></tr></thead><tbody></tbody></table></div></div>
+    </div>
+    <div class="card"><h2>Recent requests <span>last 50</span></h2><div class="wrap"><table id="d_recent"><thead><tr>
+      <th>Time</th><th>Req</th><th class="num">Status</th><th class="num">Out</th><th class="num">In</th><th class="num">ms</th><th>IP</th></tr></thead><tbody></tbody></table></div></div>
+  </div>
+</aside>
+
+<script>
+const PALETTE = ['#4fb3a9', '#6c8fe0', '#d58bd0', '#e0a84a', '#9bc26a', '#5d6673'];
+const state = { range: '24h', vhost: '', users: [], sort: 'total', dir: -1, open: null, timer: null };
+let topChart, userChart;
+
+Chart.defaults.color = '#8b95a3';
+Chart.defaults.borderColor = '#2a313b';
+Chart.defaults.font.family = getComputedStyle(document.body).fontFamily;
+
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function fmtBytes(n) {
+  n = Number(n) || 0;
+  const u = ['B','KB','MB','GB','TB','PB']; let i = 0;
+  while (Math.abs(n) >= 1024 && i < u.length - 1) { n /= 1024; i++; }
+  return (i === 0 ? n.toFixed(0) : n.toFixed(n < 10 ? 2 : n < 100 ? 1 : 0)) + ' ' + u[i];
+}
+const fmtNum = n => (Number(n) || 0).toLocaleString();
+function fmtAgo(iso) {
+  if (!iso) return '–';
+  const s = (Date.now() - new Date(iso)) / 1000;
+  if (s < 60) return 'just now';
+  if (s < 3600) return Math.floor(s / 60) + 'm ago';
+  if (s < 86400) return Math.floor(s / 3600) + 'h ago';
+  return Math.floor(s / 86400) + 'd ago';
+}
+function label(ts, secs) {
+  const d = new Date(ts * 1000);
+  if (secs >= 3600) return d.toLocaleDateString([], {month: 'short', day: 'numeric'}) + ' ' + d.toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'});
+  return d.toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'});
+}
+const qs = extra => new URLSearchParams({range: state.range, vhost: state.vhost, ...extra}).toString();
+
+async function api(path, extra = {}) {
+  const r = await fetch(path + '?' + qs(extra));
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error || r.statusText);
+  return j;
+}
+
+function setStatus(err) {
+  $('#dot').classList.toggle('err', !!err);
+  const b = $('#banner');
+  b.style.display = err ? 'block' : 'none';
+  b.textContent = err ? String(err) : '';
+  if (!err) $('#updated').textContent = 'Updated ' + new Date().toLocaleTimeString([], {hour: '2-digit', minute: '2-digit', second: '2-digit'});
+}
+
+const bytesAxis = { ticks: { callback: v => fmtBytes(v) }, beginAtZero: true };
+const bytesTip = { callbacks: { label: c => ` ${c.dataset.label}: ${fmtBytes(c.raw)}` } };
+
+async function loadOverview() {
+  const d = await api('api/overview');
+  const k = d.kpis;
+  $('#k_out').textContent = fmtBytes(k.bytes_out);
+  $('#k_in').textContent = fmtBytes(k.bytes_in);
+  $('#k_req').textContent = fmtNum(k.requests);
+  $('#k_users').textContent = fmtNum(k.users);
+  const er = $('#k_err'); er.textContent = (k.error_rate * 100).toFixed(1) + '%';
+  er.className = 'v' + (k.error_rate > .1 ? ' bad' : k.error_rate > .02 ? ' warn' : '');
+  $('#k_ms').textContent = k.avg_ms.toFixed(0) + ' ms';
+  const mins = d.bucket_secs / 60;
+  $('#bucketNote').textContent = 'top 5, per ' + (mins >= 60 ? (mins / 60) + ' h' : mins + ' min');
+
+  const labels = d.buckets.map(t => label(t, d.bucket_secs));
+  const datasets = d.series.map((s, i) => ({
+    label: s.name, data: s.data, stack: 'a',
+    backgroundColor: s.name === 'Other' ? PALETTE[5] : PALETTE[i % 5], borderWidth: 0,
+  }));
+  if (!topChart) {
+    topChart = new Chart($('#c_top'), {
+      type: 'bar', data: { labels, datasets },
+      options: { maintainAspectRatio: false, animation: false, interaction: { mode: 'index', intersect: false },
+        scales: { x: { stacked: true, ticks: { maxTicksLimit: 10 }, grid: { display: false } }, y: { stacked: true, ...bytesAxis } },
+        plugins: { legend: { labels: { boxWidth: 10, boxHeight: 10 } }, tooltip: bytesTip } }
+    });
+  } else { topChart.data.labels = labels; topChart.data.datasets = datasets; topChart.update(); }
+}
+
+async function loadUsers() {
+  const d = await api('api/users');
+  state.users = d.users.map(u => ({ ...u, total: u.bytes_in + u.bytes_out }));
+  renderUsers();
+}
+
+function renderUsers() {
+  const f = $('#filter').value.trim().toLowerCase();
+  const k = state.sort, dir = state.dir;
+  const rows = state.users.filter(u => !f || u.ident.toLowerCase().includes(f))
+    .sort((a, b) => (a[k] > b[k] ? 1 : a[k] < b[k] ? -1 : 0) * dir);
+  const max = Math.max(1, ...state.users.map(u => u.total));
+  $('#users tbody').innerHTML = rows.length ? rows.map(u => `
+    <tr class="click" data-ident="${esc(u.ident)}">
+      <td class="ident">${esc(u.ident)}</td>
+      <td class="num">${fmtBytes(u.total)}</td>
+      <td><div class="bar"><i style="width:${(u.total / max * 100).toFixed(1)}%"></i></div></td>
+      <td class="num">${fmtBytes(u.bytes_out)}</td>
+      <td class="num">${fmtBytes(u.bytes_in)}</td>
+      <td class="num">${fmtNum(u.requests)}</td>
+      <td class="num ${u.errors ? 'warn' : 'muted'}">${fmtNum(u.errors)}</td>
+      <td class="num">${u.avg_ms.toFixed(0)}</td>
+      <td class="muted" title="${esc(u.last_seen)}">${fmtAgo(u.last_seen)}</td>
+    </tr>`).join('') : `<tr><td colspan="9" class="empty">No traffic in this period yet.</td></tr>`;
+}
+
+async function openUser(ident) {
+  state.open = ident;
+  $('#d_title').textContent = ident;
+  $('#drawer').classList.add('open'); $('#scrim').classList.add('open');
+  await loadUser();
+}
+function closeUser() {
+  state.open = null;
+  $('#drawer').classList.remove('open'); $('#scrim').classList.remove('open');
+}
+
+async function loadUser() {
+  if (!state.open) return;
+  const d = await api('api/user', { ident: state.open });
+  const sum = a => a.reduce((x, y) => x + y, 0);
+  $('#d_out').textContent = fmtBytes(sum(d.bytes_out));
+  $('#d_in').textContent = fmtBytes(sum(d.bytes_in));
+  $('#d_req').textContent = fmtNum(sum(d.requests));
+  const labels = d.buckets.map(t => label(t, d.bucket_secs));
+  const datasets = [
+    { label: 'Out', data: d.bytes_out, backgroundColor: PALETTE[0], stack: 'a' },
+    { label: 'In', data: d.bytes_in, backgroundColor: PALETTE[1], stack: 'a' },
+  ];
+  if (!userChart) {
+    userChart = new Chart($('#c_user'), { type: 'bar', data: { labels, datasets },
+      options: { maintainAspectRatio: false, animation: false, interaction: { mode: 'index', intersect: false },
+        scales: { x: { stacked: true, ticks: { maxTicksLimit: 8 }, grid: { display: false } }, y: { stacked: true, ...bytesAxis } },
+        plugins: { legend: { labels: { boxWidth: 10, boxHeight: 10 } }, tooltip: bytesTip } } });
+  } else { userChart.data.labels = labels; userChart.data.datasets = datasets; userChart.update(); }
+
+  const cls = c => c >= 500 ? 'bad' : c >= 400 ? 'warn' : '';
+  $('#d_status').innerHTML = d.statuses.length
+    ? d.statuses.map(s => `<span class="pill ${cls(s.cls)}">${String(s.cls)[0]}xx · ${fmtNum(s.n)}</span>`).join('')
+    : '<span class="muted">No detailed rows in this period.</span>';
+  $('#d_paths tbody').innerHTML = d.paths.map(p => `<tr><td class="path" title="${esc(p.path)}">${esc(p.path)}</td>
+      <td class="num">${fmtNum(p.requests)}</td><td class="num">${fmtBytes(p.bytes_out)}</td><td class="num">${p.avg_ms.toFixed(0)}</td></tr>`).join('');
+  $('#d_ips tbody').innerHTML = d.ips.map(i => `<tr><td class="ident">${esc(i.ip)}</td><td class="num">${fmtNum(i.n)}</td></tr>`).join('');
+  $('#d_recent tbody').innerHTML = d.recent.map(r => `<tr>
+      <td class="muted">${new Date(r.ts).toLocaleString([], {month:'short', day:'numeric', hour:'2-digit', minute:'2-digit', second:'2-digit'})}</td>
+      <td class="path" title="${esc(r.ua)}">${esc(r.method)} ${esc(r.path)}</td>
+      <td class="num ${cls(r.status)}">${r.status}</td>
+      <td class="num">${fmtBytes(r.bytes_out)}</td><td class="num">${fmtBytes(r.bytes_in)}</td>
+      <td class="num">${r.ms.toFixed(0)}</td><td class="ident muted">${esc(r.ip)}</td></tr>`).join('');
+}
+
+async function refresh() {
+  try {
+    await Promise.all([loadOverview(), loadUsers(), loadUser()]);
+    setStatus(null);
+  } catch (e) { setStatus(e.message || e); }
+}
+
+async function loadMeta() {
+  try {
+    const m = await api('api/meta');
+    const sel = $('#vhost');
+    m.vhosts.filter(v => v).forEach(v => sel.insertAdjacentHTML('beforeend', `<option>${esc(v)}</option>`));
+  } catch (e) { setStatus(e.message || e); }
+}
+
+function schedule() {
+  clearInterval(state.timer);
+  if ($('#auto').checked) state.timer = setInterval(refresh, 30000);
+}
+
+$('#ranges').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  document.querySelectorAll('#ranges button').forEach(x => x.classList.toggle('on', x === b));
+  state.range = b.dataset.r; refresh();
+});
+$('#vhost').addEventListener('change', e => { state.vhost = e.target.value; refresh(); });
+$('#filter').addEventListener('input', renderUsers);
+$('#auto').addEventListener('change', schedule);
+$('#users thead').addEventListener('click', e => {
+  const th = e.target.closest('th[data-k]'); if (!th) return;
+  const k = th.dataset.k;
+  state.dir = state.sort === k ? -state.dir : (k === 'ident' ? 1 : -1);
+  state.sort = k; renderUsers();
+});
+$('#users tbody').addEventListener('click', e => {
+  const tr = e.target.closest('tr[data-ident]'); if (tr) openUser(tr.dataset.ident);
+});
+$('#d_close').addEventListener('click', closeUser);
+$('#scrim').addEventListener('click', closeUser);
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeUser(); });
+
+loadMeta(); refresh(); schedule();
+</script>
+</body>
+</html>
