@@ -26,6 +26,18 @@ DEFAULTS = {
     "DASH_USER": "",
     "DASH_PASS": "",
     "DASH_TITLE": "Apache Traffic",
+    # IP enrichment (1.2.0)
+    "GEOIP_CITY_DB": "/var/lib/apache-traffic/geoip/dbip-city-lite.mmdb",
+    "GEOIP_ASN_DB": "/var/lib/apache-traffic/geoip/dbip-asn-lite.mmdb",
+    "RDNS_ENABLED": "1",
+    "ABUSEIPDB_KEY": "",
+    "ABUSEIPDB_DAILY_LIMIT": "900",
+    "ABUSEIPDB_CACHE_HOURS": "72",
+    "ABUSEIPDB_MAX_AGE_DAYS": "90",
+    # Auto-update (1.2.0)
+    "AUTO_UPDATE": "1",
+    "UPDATE_REPO": "https://github.com/pangchi/apache_traffic",
+    "UPDATE_BRANCH": "main",
 }
 
 

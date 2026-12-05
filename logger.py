@@ -26,8 +26,9 @@ import psycopg2
 from psycopg2.extras import execute_values
 
 from config import load_config
+from enrich import GeoDB, classify_ua, is_probe
 
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 NFIELDS = 13
 MAXLEN = 2000  # truncate long paths / user agents / referers
 
@@ -36,21 +37,65 @@ log = logging.getLogger("apache-traffic")
 INSERT_RAW = """
 INSERT INTO apache_requests
   (ts, vhost, client_ip, remote_user, ident, method, path, protocol,
-   status, bytes_in, bytes_out, duration_us, referer, user_agent)
+   status, bytes_in, bytes_out, duration_us, referer, user_agent,
+   country, asn, browser, os, device, is_bot, probe)
 VALUES %s
 """
 
 UPSERT_HOURLY = """
 INSERT INTO apache_traffic_hourly
-  (hour, ident, vhost, requests, bytes_in, bytes_out, errors, dur_us_sum)
+  (hour, ident, vhost, bot, requests, bytes_in, bytes_out, errors, dur_us_sum, probes)
 VALUES %s
-ON CONFLICT (hour, ident, vhost) DO UPDATE SET
+ON CONFLICT (hour, ident, vhost, bot) DO UPDATE SET
   requests   = apache_traffic_hourly.requests   + EXCLUDED.requests,
   bytes_in   = apache_traffic_hourly.bytes_in   + EXCLUDED.bytes_in,
   bytes_out  = apache_traffic_hourly.bytes_out  + EXCLUDED.bytes_out,
   errors     = apache_traffic_hourly.errors     + EXCLUDED.errors,
-  dur_us_sum = apache_traffic_hourly.dur_us_sum + EXCLUDED.dur_us_sum
+  dur_us_sum = apache_traffic_hourly.dur_us_sum + EXCLUDED.dur_us_sum,
+  probes     = apache_traffic_hourly.probes     + EXCLUDED.probes
 """
+
+UPSERT_GEO = """
+INSERT INTO apache_traffic_geo_hourly
+  (hour, vhost, country, asn, bot, requests, bytes_in, bytes_out)
+VALUES %s
+ON CONFLICT (hour, vhost, country, asn, bot) DO UPDATE SET
+  requests  = apache_traffic_geo_hourly.requests  + EXCLUDED.requests,
+  bytes_in  = apache_traffic_geo_hourly.bytes_in  + EXCLUDED.bytes_in,
+  bytes_out = apache_traffic_geo_hourly.bytes_out + EXCLUDED.bytes_out
+"""
+
+UPSERT_IP = """
+INSERT INTO ip_info
+  (ip, country, region, city, lat, lon, asn, org, hosting, private,
+   first_seen, last_seen, requests, bot_requests, probes)
+VALUES %s
+ON CONFLICT (ip) DO UPDATE SET
+  country      = coalesce(EXCLUDED.country, ip_info.country),
+  region       = coalesce(EXCLUDED.region,  ip_info.region),
+  city         = coalesce(EXCLUDED.city,    ip_info.city),
+  lat          = coalesce(EXCLUDED.lat,     ip_info.lat),
+  lon          = coalesce(EXCLUDED.lon,     ip_info.lon),
+  asn          = coalesce(EXCLUDED.asn,     ip_info.asn),
+  org          = coalesce(EXCLUDED.org,     ip_info.org),
+  hosting      = EXCLUDED.hosting OR ip_info.hosting,
+  private      = EXCLUDED.private,
+  first_seen   = least(ip_info.first_seen, EXCLUDED.first_seen),
+  last_seen    = greatest(ip_info.last_seen, EXCLUDED.last_seen),
+  requests     = ip_info.requests     + EXCLUDED.requests,
+  bot_requests = ip_info.bot_requests + EXCLUDED.bot_requests,
+  probes       = ip_info.probes       + EXCLUDED.probes
+"""
+
+UPSERT_ASN = """
+INSERT INTO asn_info (asn, org, hosting) VALUES %s
+ON CONFLICT (asn) DO UPDATE SET org = EXCLUDED.org, hosting = EXCLUDED.hosting
+"""
+
+# row tuple indexes
+R_TS, R_VHOST, R_IP, R_USER, R_IDENT = 0, 1, 2, 3, 4
+R_PATH, R_STATUS, R_IN, R_OUT, R_DUR, R_UA = 6, 8, 9, 10, 11, 13
+R_COUNTRY, R_ASN, R_BOT, R_PROBE = 14, 15, 19, 20
 
 
 # --------------------------------------------------------------------------- parsing
@@ -73,8 +118,8 @@ def _ip(v):
         return None
 
 
-def parse_line(line, ident_mode="user_or_ip"):
-    """Return a row tuple for apache_requests, or None if the line is malformed."""
+def parse_line(line, ident_mode="user_or_ip", geo=None):
+    """Return (row tuple for apache_requests, geo dict) or None if the line is malformed."""
     parts = line.rstrip("\r\n").split("\t")
     if len(parts) != NFIELDS:
         return None
@@ -92,22 +137,67 @@ def parse_line(line, ident_mode="user_or_ip"):
         ident = user or "(anonymous)"
     else:
         ident = user or ip
-    return (ts, _dash(vhost), ip, user, ident or "(unknown)", _dash(method), _dash(path),
-            _dash(proto), status, _int(b_in), _int(b_out), _int(dur), _dash(ref), _dash(ua))
+    path = _dash(path)
+    ua = _dash(ua)
+    g = geo.get(ip) if (geo is not None and ip) else None
+    browser, os_, device, bot = classify_ua(ua)
+    row = (ts, _dash(vhost), ip, user, ident or "(unknown)", _dash(method), path,
+           _dash(proto), status, _int(b_in), _int(b_out), _int(dur), _dash(ref), ua,
+           g["country"] if g else None, g["asn"] if g else None,
+           browser, os_, device, bot, is_probe(path))
+    return row, g
+
+
+def _hour(ts):
+    return ts.replace(minute=0, second=0, microsecond=0)
 
 
 def rollup(rows):
-    """Aggregate parsed rows into hourly (hour, ident, vhost) buckets."""
-    agg = defaultdict(lambda: [0, 0, 0, 0, 0])
+    """Aggregate parsed rows into hourly (hour, ident, vhost, bot) buckets."""
+    agg = defaultdict(lambda: [0, 0, 0, 0, 0, 0])
     for r in rows:
-        hour = r[0].replace(minute=0, second=0, microsecond=0)
-        a = agg[(hour, r[4], r[1] or "")]
+        a = agg[(_hour(r[R_TS]), r[R_IDENT], r[R_VHOST] or "", r[R_BOT])]
         a[0] += 1
-        a[1] += r[9]
-        a[2] += r[10]
-        a[3] += 1 if r[8] >= 400 else 0
-        a[4] += r[11]
-    return [(k[0], k[1], k[2], *v) for k, v in agg.items()]
+        a[1] += r[R_IN]
+        a[2] += r[R_OUT]
+        a[3] += 1 if r[R_STATUS] >= 400 else 0
+        a[4] += r[R_DUR]
+        a[5] += 1 if r[R_PROBE] else 0
+    return [(*k, *v) for k, v in agg.items()]
+
+
+def rollup_geo(rows):
+    """Aggregate into hourly (hour, vhost, country, asn, bot) buckets."""
+    agg = defaultdict(lambda: [0, 0, 0])
+    for r in rows:
+        a = agg[(_hour(r[R_TS]), r[R_VHOST] or "", r[R_COUNTRY] or "", r[R_ASN] or 0, r[R_BOT])]
+        a[0] += 1
+        a[1] += r[R_IN]
+        a[2] += r[R_OUT]
+    return [(*k, *v) for k, v in agg.items()]
+
+
+def rollup_ips(rows, geos):
+    """Per-IP upsert rows for ip_info, plus (asn, org, hosting) rows for asn_info."""
+    ips, asns = {}, {}
+    for r, g in zip(rows, geos):
+        ip = r[R_IP]
+        if not ip:
+            continue
+        e = ips.get(ip)
+        if e is None:
+            g = g or {}
+            e = ips[ip] = [ip, g.get("country"), g.get("region"), g.get("city"), g.get("lat"), g.get("lon"),
+                           g.get("asn"), g.get("org"), bool(g.get("hosting")), bool(g.get("private")),
+                           r[R_TS], r[R_TS], 0, 0, 0]
+            if g.get("asn"):
+                asns[g["asn"]] = (g["asn"], g.get("org"), bool(g.get("hosting")))
+        e[10] = min(e[10], r[R_TS])
+        e[11] = max(e[11], r[R_TS])
+        e[12] += 1
+        e[13] += 1 if r[R_BOT] else 0
+        e[14] += 1 if r[R_PROBE] else 0
+    return [tuple(v) for v in ips.values()], list(asns.values())
 
 
 # --------------------------------------------------------------------------- spool
@@ -166,6 +256,7 @@ class Writer(threading.Thread):
         self.next_try = 0.0
         self.last_prune = 0.0
         self.last_spool_check = 0.0
+        self.geo = GeoDB(cfg["GEOIP_CITY_DB"], cfg["GEOIP_ASN_DB"])
         self.schema_sql = open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                             "schema.sql"), encoding="utf-8").read()
 
@@ -210,7 +301,9 @@ class Writer(threading.Thread):
     # -- writing
     def flush(self, lines):
         """Write raw lines to the DB. Returns True on success; spools on DB failure."""
-        rows = [r for r in (parse_line(l, self.mode) for l in lines) if r]
+        parsed = [p for p in (parse_line(l, self.mode, self.geo) for l in lines) if p]
+        rows = [p[0] for p in parsed]
+        geos = [p[1] for p in parsed]
         if len(rows) != len(lines):
             log.warning("skipped %d malformed line(s) - check the LogFormat", len(lines) - len(rows))
         if not rows:
@@ -222,6 +315,14 @@ class Writer(threading.Thread):
             with self.conn.cursor() as cur:
                 execute_values(cur, INSERT_RAW, rows, page_size=1000)
                 execute_values(cur, UPSERT_HOURLY, rollup(rows), page_size=1000)
+                execute_values(cur, UPSERT_GEO, rollup_geo(rows), page_size=1000)
+                ip_rows, asn_rows = rollup_ips(rows, geos)
+                # sorted keys -> consistent lock order between concurrent loggers (one per vhost/CustomLog)
+                ip_rows.sort(key=lambda x: x[0])
+                execute_values(cur, UPSERT_IP, ip_rows, page_size=1000)
+                if asn_rows:
+                    asn_rows.sort()
+                    execute_values(cur, UPSERT_ASN, asn_rows, page_size=1000)
             self.conn.commit()
             return True
         except (psycopg2.OperationalError, psycopg2.InterfaceError) as e:

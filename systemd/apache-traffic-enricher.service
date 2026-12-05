@@ -1,0 +1,16 @@
+[Unit]
+Description=Apache Traffic Monitor IP enricher (reverse DNS, AbuseIPDB)
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+User=apache-traffic
+Group=apache-traffic
+WorkingDirectory=/opt/apache-traffic
+ExecStart=/opt/apache-traffic/venv/bin/python /opt/apache-traffic/enricher.py /etc/apache-traffic/config.env
+Restart=always
+RestartSec=30
+Nice=10
+
+[Install]
+WantedBy=multi-user.target
