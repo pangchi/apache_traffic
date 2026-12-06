@@ -8,6 +8,7 @@ Per-user Apache traffic logging into PostgreSQL, plus a web dashboard.
 - **dashboard.py** is a Flask dashboard. It shows:
   - bandwidth per user over time
   - top countries and top networks
+  - top resources: which URLs, folders or file types are requested most, by count or by data, and who called each one
   - a sortable user table with location, network and BOT / PROBE / ABUSE / TOR / HOSTING badges
   - a per-user drill-down with IP details, devices, traffic chart, status codes, top paths and recent requests
 - **update.sh** installs new versions from GitHub nightly and rolls back automatically if one fails.
@@ -167,6 +168,24 @@ Chart.js is bundled in `static/`, so the dashboard works on a LAN with no intern
 
 The per-user drill-down tables (status codes, top paths, IPs, recent requests) always come from raw rows, so they cover at most `RAW_RETENTION_DAYS`.
 
+## Top resources
+
+The **Top resources** card ranks what's being requested across the whole site:
+
+- **Path / Folder / File type** groups by exact URL path, by top-level folder (`/images/`, `/docs/`…), or by extension (`.jpg`, `.pdf`, with pages that have no extension shown as one group). Click a folder or type to see the paths inside it. The chip at the top clears that filter.
+- **Requests / Data** ranks by number of requests or by bytes sent. Ranking by data shows what is eating your bandwidth.
+- Click a path to see **who called it**:
+  - requests over time
+  - the top 30 users / IPs with location and network
+  - status codes and methods
+  - clients (browser / device)
+  - **referrers**, i.e. which pages or sites link to it
+- The **Users** column (distinct users per path) shows for 1h / 24h. The 7d / 30d views read from the hourly per-path rollup, which doesn't keep users.
+- *Hide bots* applies here too. Paths that scanners probe carry a PROBE badge.
+- Click any path in a user's *Top paths* to jump to that resource, and any caller to jump to that user.
+
+Note: Apache logs a directory request by the file it actually served, so `/` appears as `/index.html`. Query strings are never stored, so `/page?id=1` and `/page?id=2` count as one resource.
+
 ## IP enrichment
 
 | What | Source | Where it shows |
@@ -221,7 +240,8 @@ To release a new version, bump `VERSION` in `dashboard.py` (and `logger.py` / `e
 | `SPOOL_FILE` | `/var/spool/apache-traffic/spool.log` | overflow / DB-down buffer, replayed automatically |
 | `SPOOL_MAX_MB` | 500 | beyond this, lines are dropped (and counted in the error log) |
 | `RAW_RETENTION_DAYS` | 30 | per-request rows. 0 = keep forever |
-| `ROLLUP_RETENTION_DAYS` | 400 | hourly per-user totals. 0 = keep forever |
+| `ROLLUP_RETENTION_DAYS` | 400 | hourly per-user and per-country/network totals. 0 = keep forever |
+| `PATH_RETENTION_DAYS` | 90 | hourly per-resource totals (Top resources). 0 = keep forever |
 | `DASH_HOST` / `DASH_PORT` | 127.0.0.1 / 5999 | dashboard bind address and port (used by both `python dashboard.py` and the systemd service) |
 | `DASH_USER` / `DASH_PASS` | empty | set both to require a login |
 | `DASH_TITLE` | Apache Traffic | page title |
@@ -267,6 +287,11 @@ FROM apache_traffic_hourly WHERE ident = 'alice' GROUP BY 1 ORDER BY 1;
 ```
 
 ```sql
+-- Most requested resources this week (humans only)
+SELECT path, sum(requests) req, pg_size_pretty(sum(bytes_out)) out
+FROM apache_traffic_path_hourly WHERE hour >= now() - interval '7 days' AND NOT bot
+GROUP BY path ORDER BY req DESC LIMIT 20;
+
 -- Who is probing the site
 SELECT host(ip), country, org, probes, abuse_score, rdns FROM ip_info
 WHERE probes > 0 ORDER BY probes DESC LIMIT 20;

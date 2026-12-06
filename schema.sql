@@ -104,3 +104,20 @@ CREATE TABLE IF NOT EXISTS asn_info (
     org     text,
     hosting boolean NOT NULL DEFAULT false
 );
+
+-- 1.3.0: hourly traffic per resource (URL path), for "Top resources" on long ranges
+CREATE TABLE IF NOT EXISTS apache_traffic_path_hourly (
+    hour       timestamptz NOT NULL,
+    vhost      text NOT NULL DEFAULT '',
+    path       text NOT NULL,
+    bot        boolean NOT NULL DEFAULT false,
+    requests   bigint NOT NULL DEFAULT 0,
+    bytes_in   bigint NOT NULL DEFAULT 0,
+    bytes_out  bigint NOT NULL DEFAULT 0,
+    errors     bigint NOT NULL DEFAULT 0,
+    dur_us_sum bigint NOT NULL DEFAULT 0,
+    probe      boolean NOT NULL DEFAULT false,
+    PRIMARY KEY (hour, vhost, path, bot)
+);
+-- "who called this resource" lookups on the raw table
+CREATE INDEX IF NOT EXISTS apache_requests_path_ts_idx ON apache_requests (path, ts);

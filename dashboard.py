@@ -18,7 +18,7 @@ from flask import Flask, Response, jsonify, render_template, request
 
 from config import load_config
 
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 
 cfg = load_config(sys.argv[1] if len(sys.argv) > 1 and not sys.argv[1].startswith("-") else None)
 app = Flask(__name__)
@@ -41,6 +41,9 @@ SRC = {
                    b_out="sum(bytes_out)", err="sum(errors)", dur="sum(dur_us_sum)", vhost="vhost",
                    bot="bot", bot_req="coalesce(sum(requests) FILTER (WHERE bot), 0)",
                    probes="sum(probes)"),
+    "path": dict(table="apache_traffic_path_hourly", t="hour", req="sum(requests)", b_in="sum(bytes_in)",
+                 b_out="sum(bytes_out)", err="sum(errors)", dur="sum(dur_us_sum)", vhost="vhost", bot="bot",
+                 probe="bool_or(probe)"),
     "geo": dict(table="apache_traffic_geo_hourly", t="hour", req="sum(requests)", b_in="sum(bytes_in)",
                 b_out="sum(bytes_out)", vhost="vhost", bot="bot",
                 bot_req="coalesce(sum(requests) FILTER (WHERE bot), 0)"),
@@ -323,6 +326,111 @@ def api_user():
                      probe=r["probe"]) for r in recent],
         ips=[dict(ip=r["ip"], n=int(r["n"]), last=jsonable(r["last"]), info=info.get(r["ip"])) for r in ips],
         devices=[dict(device=r["device"], browser=r["browser"], os=r["os"], n=int(r["n"])) for r in devices])
+
+
+# --------------------------------------------------------------------------- resources
+
+EXT_RX = r"'\.([A-Za-z0-9]{1,6})$'"
+GROUPS = {
+    # how a path is grouped in "Top resources"
+    "path":   "path",
+    "type":   f"coalesce(lower(substring(path FROM {EXT_RX})), '')",       # '' = page / no extension
+    "folder": "CASE WHEN strpos(ltrim(path, '/'), '/') > 0 "
+              "THEN '/' || split_part(ltrim(path, '/'), '/', 1) || '/' ELSE '/' END",
+}
+
+
+def resource_filter(params):
+    """Optional 'only this folder / file type' filter, from a click on a grouped row."""
+    ftype, fval = request.args.get("ftype"), request.args.get("fval")
+    if ftype in ("type", "folder") and fval is not None:
+        params["fval"] = fval
+        return f" AND ({GROUPS[ftype]}) = %(fval)s"
+    return ""
+
+
+@app.route("/api/resources")
+@requires_auth
+def api_resources():
+    rng, vhost, hide_bots = args()
+    group = request.args.get("group", "path")
+    group = group if group in GROUPS else "path"
+    order = "bytes" if request.args.get("sort") == "bytes" else "requests"
+    src = "raw" if rng["src"] == "raw" else "path"
+    s = SRC[src]
+    p = {"span": rng["span"], "vhost": vhost}
+    w = where(src, vhost, hide_bots) + resource_filter(p)
+    probe = "bool_or(probe)" if src == "raw" else s["probe"]
+    users = ", count(DISTINCT ident) AS users" if src == "raw" else ""
+    key = GROUPS[group]
+    rows = query(f"""SELECT {key} AS key, {s['req']} AS requests, {s['b_in']} AS bytes_in,
+                            {s['b_out']} AS bytes_out, {s['err']} AS errors, {s['dur']} AS dur,
+                            {probe} AS probe {users}
+                     FROM {s['table']} WHERE {w}
+                     GROUP BY 1 ORDER BY {'4' if order == 'bytes' else '2'} DESC LIMIT 200""", p)
+    tot = query(f"""SELECT {s['req']} AS requests, {s['b_out']} AS bytes_out, count(DISTINCT {key}) AS n
+                    FROM {s['table']} WHERE {w}""", p)[0]
+    out = []
+    for r in rows:
+        n = fnum(r["requests"])
+        out.append(dict(key=r["key"], requests=n, bytes_in=fnum(r["bytes_in"]), bytes_out=fnum(r["bytes_out"]),
+                        errors=fnum(r["errors"]), avg_ms=(fnum(r["dur"]) / n / 1000) if n else 0,
+                        probe=bool(r["probe"]), users=r.get("users")))
+    return jsonify(group=group, sort=order, rows=out, total_requests=fnum(tot["requests"]),
+                   total_bytes_out=fnum(tot["bytes_out"]), distinct=fnum(tot["n"]), has_users=(src == "raw"))
+
+
+@app.route("/api/resource")
+@requires_auth
+def api_resource():
+    rng, vhost, hide_bots = args()
+    path = request.args.get("path", "")
+    src = "raw" if rng["src"] == "raw" else "path"
+    s = SRC[src]
+    p = {"span": rng["span"], "vhost": vhost, "path": path}
+    w = where(src, vhost, hide_bots) + " AND path = %(path)s"
+    rows = query(f"""SELECT {bucket_expr(s['t'], rng['bucket'])} AS b, {s['req']} AS requests,
+                            {s['b_out']} AS bytes_out, {s['err']} AS errors
+                     FROM {s['table']} WHERE {w} GROUP BY 1""", p)
+    buckets = bucket_list(rng)
+    idx = {b: i for i, b in enumerate(buckets)}
+    reqs, b_out, errs = [0] * len(buckets), [0] * len(buckets), [0] * len(buckets)
+    for r in rows:
+        i = idx.get(int(r["b"].timestamp()))
+        if i is not None:
+            reqs[i] += fnum(r["requests"])
+            b_out[i] += fnum(r["bytes_out"])
+            errs[i] += fnum(r["errors"])
+
+    # Who called it - raw rows (path index), available for RAW_RETENTION_DAYS
+    rw = where("raw", vhost, hide_bots) + " AND path = %(path)s"
+    summary = query(f"""SELECT count(*) AS requests, count(DISTINCT ident) AS users,
+                               count(DISTINCT client_ip) AS ips, bool_or(probe) AS probe,
+                               min(ts) AS first, max(ts) AS last
+                        FROM apache_requests WHERE {rw}""", p)[0]
+    callers = query(f"""SELECT ident, count(*) AS n, sum(bytes_out) AS bytes_out, max(ts) AS last,
+                               bool_or(is_bot) AS bot,
+                               (array_agg(host(client_ip) ORDER BY ts DESC))[1] AS ip
+                        FROM apache_requests WHERE {rw}
+                        GROUP BY ident ORDER BY 2 DESC LIMIT 30""", p)
+    info = ip_details([c["ip"] for c in callers])
+    statuses = query(f"""SELECT status, count(*) AS n FROM apache_requests WHERE {rw}
+                         GROUP BY 1 ORDER BY 2 DESC LIMIT 10""", p)
+    methods = query(f"""SELECT method, count(*) AS n FROM apache_requests WHERE {rw}
+                        GROUP BY 1 ORDER BY 2 DESC LIMIT 6""", p)
+    referers = query(f"""SELECT referer, count(*) AS n FROM apache_requests
+                         WHERE {rw} AND referer IS NOT NULL GROUP BY 1 ORDER BY 2 DESC LIMIT 10""", p)
+    clients = query(f"""SELECT device, browser, count(*) AS n FROM apache_requests WHERE {rw}
+                        GROUP BY 1, 2 ORDER BY 3 DESC LIMIT 10""", p)
+    return jsonify(
+        path=path, buckets=buckets, bucket_secs=rng["bucket"], requests=reqs, bytes_out=b_out, errors=errs,
+        summary={k: jsonable(v) for k, v in summary.items()},
+        callers=[dict(ident=c["ident"], n=int(c["n"]), bytes_out=fnum(c["bytes_out"]), last=jsonable(c["last"]),
+                      bot=c["bot"], ip=c["ip"], ipinfo=info.get(c["ip"])) for c in callers],
+        statuses=[dict(status=r["status"], n=int(r["n"])) for r in statuses],
+        methods=[dict(method=r["method"], n=int(r["n"])) for r in methods],
+        referers=[dict(referer=r["referer"], n=int(r["n"])) for r in referers],
+        clients=[dict(device=r["device"], browser=r["browser"], n=int(r["n"])) for r in clients])
 
 
 @app.errorhandler(psycopg2.Error)

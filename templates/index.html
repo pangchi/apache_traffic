@@ -80,6 +80,13 @@
   .kv { display: grid; grid-template-columns: 110px 1fr; gap: 3px 10px; margin-top: 8px; font-size: 13px; }
   .kv div:nth-child(odd) { color: var(--muted); }
   td.path { max-width: 380px; overflow: hidden; text-overflow: ellipsis; font-family: ui-monospace, Menlo, monospace; font-size: 12px; }
+  .chip { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); background: var(--panel2);
+          border-radius: 999px; padding: 2px 4px 2px 10px; font-size: 12px; font-weight: 400; }
+  .chip button { background: none; border: 0; color: var(--muted); cursor: pointer; font-size: 14px; line-height: 1; padding: 0 4px; }
+  .seg.sm button { padding: 4px 9px; font-size: 12px; }
+  .hdr-tools { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  td.res { max-width: 520px; overflow: hidden; text-overflow: ellipsis; font-family: ui-monospace, Menlo, monospace; font-size: 12.5px; }
+  .link { cursor: pointer; } .link:hover { text-decoration: underline; }
   footer { color: var(--muted); font-size: 12px; text-align: center; padding: 0 20px 24px; }
   footer a { color: var(--muted); }
   @media (max-width: 760px) { .grid2 { grid-template-columns: 1fr; } main { padding: 12px; } header { padding: 12px; } .kpi .v { font-size: 19px; } }
@@ -120,6 +127,30 @@
   <div class="grid2">
     <div class="card"><h2>Top countries <span>by data</span></h2><div class="rank" id="countries"></div></div>
     <div class="card"><h2>Top networks <span>ISP / ASN, by data</span></h2><div class="rank" id="networks"></div></div>
+  </div>
+
+  <div class="card">
+    <h2><span style="color:var(--text);font-size:14px;font-weight:600">Top resources <span class="muted" id="resNote" style="font-weight:400"></span></span>
+      <span class="hdr-tools">
+        <span id="resChip"></span>
+        <span class="seg sm" id="resGroup"><button data-g="path" class="on">Path</button><button data-g="folder">Folder</button><button data-g="type">File type</button></span>
+        <span class="seg sm" id="resSort"><button data-s="requests" class="on">Requests</button><button data-s="bytes">Data</button></span>
+        <input type="search" id="resFilter" placeholder="Filter…" style="width:140px">
+      </span></h2>
+    <div class="wrap">
+      <table id="resources">
+        <thead><tr>
+          <th>Resource</th>
+          <th class="num">Requests</th>
+          <th></th>
+          <th class="num">Data out</th>
+          <th class="num res-users">Users</th>
+          <th class="num">Errors</th>
+          <th class="num">Avg ms</th>
+        </tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
   </div>
 
   <div class="card">
@@ -172,10 +203,33 @@
   </div>
 </aside>
 
+<aside class="drawer" id="rdrawer">
+  <header><h1 class="mono" id="r_title" style="font-size:14px;word-break:break-all">–</h1><button class="x" id="r_close">Close</button></header>
+  <div class="body">
+    <div class="kpis">
+      <div class="kpi"><div class="l">Requests</div><div class="v" id="r_req">–</div></div>
+      <div class="kpi"><div class="l">Data out</div><div class="v" id="r_out">–</div></div>
+      <div class="kpi"><div class="l">Users / IPs</div><div class="v" id="r_users">–</div></div>
+      <div class="kpi"><div class="l">Errors</div><div class="v" id="r_err">–</div></div>
+    </div>
+    <div class="card"><h2>Requests over time</h2><div class="chart"><canvas id="c_res"></canvas></div></div>
+    <div class="card"><h2>Who called it <span>top 30 users / IPs</span></h2><div class="wrap"><table id="r_callers"><thead><tr>
+      <th>User / IP</th><th>Location</th><th>Network</th><th class="num">Requests</th><th class="num">Data out</th><th>Last</th></tr></thead><tbody></tbody></table></div></div>
+    <div class="grid2">
+      <div class="card"><h2>Status codes</h2><div class="pills" id="r_status"></div><h2 style="margin-top:14px">Methods</h2><div class="pills" id="r_methods"></div></div>
+      <div class="card"><h2>Clients</h2><div class="pills" id="r_clients"></div></div>
+    </div>
+    <div class="card"><h2>Referrers <span>pages / sites linking here</span></h2><div class="wrap"><table id="r_refs"><thead><tr>
+      <th>Referrer</th><th class="num">Requests</th></tr></thead><tbody></tbody></table></div></div>
+  </div>
+</aside>
+
 <script>
 const PALETTE = ['#4fb3a9', '#6c8fe0', '#d58bd0', '#e0a84a', '#9bc26a', '#5d6673'];
-const state = { range: '24h', vhost: '', bots: '', users: [], sort: 'total', dir: -1, open: null, timer: null, meta: {} };
-let topChart, userChart;
+const state = { range: '24h', vhost: '', bots: '', users: [], sort: 'total', dir: -1, open: null, timer: null, meta: {},
+                res: { group: 'path', sort: 'requests', ftype: null, fval: null, rows: [], open: null } };
+let topChart, userChart, resChart;
+let zTop = 11;
 try { state.bots = localStorage.getItem('at_hidebots') === '1' ? 'hide' : ''; } catch (e) {}
 document.getElementById('hidebots').checked = state.bots === 'hide';
 
@@ -328,15 +382,19 @@ function renderUsers() {
     </tr>`; }).join('') : `<tr><td colspan="11" class="empty">No traffic in this period yet.</td></tr>`;
 }
 
+function showDrawer(el) { el.style.zIndex = ++zTop; el.classList.add('open'); $('#scrim').classList.add('open'); }
+function syncScrim() { $('#scrim').classList.toggle('open', !!document.querySelector('.drawer.open')); }
 async function openUser(ident) {
   state.open = ident;
   $('#d_title').textContent = ident;
-  $('#drawer').classList.add('open'); $('#scrim').classList.add('open');
-  await loadUser();
+  showDrawer($('#drawer'));
+  try { await loadUser(); } catch (e) { setStatus(e.message || e); }
 }
-function closeUser() {
-  state.open = null;
-  $('#drawer').classList.remove('open'); $('#scrim').classList.remove('open');
+function closeUser() { state.open = null; $('#drawer').classList.remove('open'); syncScrim(); }
+function closeTop() {
+  const open = [...document.querySelectorAll('.drawer.open')].sort((a, b) => b.style.zIndex - a.style.zIndex);
+  if (!open.length) return;
+  if (open[0].id === 'rdrawer') closeResource(); else closeUser();
 }
 
 function ipCard(x) {
@@ -388,7 +446,7 @@ async function loadUser() {
   $('#d_status').innerHTML = d.statuses.length
     ? d.statuses.map(s => `<span class="pill ${cls(s.cls)}">${String(s.cls)[0]}xx · ${fmtNum(s.n)}</span>`).join('')
     : '<span class="muted">No detailed rows in this period.</span>';
-  $('#d_paths tbody').innerHTML = d.paths.map(p => `<tr><td class="path" title="${esc(p.path)}">${esc(p.path)}${p.probe ? '<span class="badge b-probe">PROBE</span>' : ''}</td>
+  $('#d_paths tbody').innerHTML = d.paths.map(p => `<tr class="click" data-path="${esc(p.path)}"><td class="path" title="${esc(p.path)}">${esc(p.path)}${p.probe ? '<span class="badge b-probe">PROBE</span>' : ''}</td>
       <td class="num">${fmtNum(p.requests)}</td><td class="num">${fmtBytes(p.bytes_out)}</td><td class="num">${p.avg_ms.toFixed(0)}</td></tr>`).join('');
   $('#d_recent tbody').innerHTML = d.recent.map(r => `<tr>
       <td class="muted">${new Date(r.ts).toLocaleString([], {month:'short', day:'numeric', hour:'2-digit', minute:'2-digit', second:'2-digit'})}</td>
@@ -400,9 +458,81 @@ async function loadUser() {
       <td class="mono muted">${r.country ? `<span class="flag">${flag(r.country)}</span>` : ''}${esc(r.ip)}</td></tr>`).join('');
 }
 
+// --- Top resources
+const resLabel = (group, k) => group === 'type' ? (k ? '.' + k : 'pages (no extension)') : k;
+async function loadResources() {
+  const r = state.res;
+  const extra = { group: r.group, sort: r.sort };
+  if (r.ftype) { extra.ftype = r.ftype; extra.fval = r.fval; }
+  const d = await api('api/resources', extra);
+  r.rows = d.rows; r.total = d.total_requests; r.totalBytes = d.total_bytes_out; r.hasUsers = d.has_users;
+  $('#resNote').textContent = `· ${fmtNum(d.distinct)} ${r.group === 'path' ? 'paths' : r.group === 'folder' ? 'folders' : 'types'}`;
+  $('#resChip').innerHTML = r.ftype ? `<span class="chip">${r.ftype === 'folder' ? 'in' : 'type'} <b class="mono">${esc(resLabel(r.ftype, r.fval))}</b><button id="resChipX" title="Clear">×</button></span>` : '';
+  renderResources();
+}
+function renderResources() {
+  const r = state.res;
+  const f = $('#resFilter').value.trim().toLowerCase();
+  const rows = r.rows.filter(x => !f || String(resLabel(r.group, x.key)).toLowerCase().includes(f));
+  const metric = r.sort === 'bytes' ? 'bytes_out' : 'requests';
+  const max = Math.max(1, ...r.rows.map(x => x[metric]));
+  const total = r.sort === 'bytes' ? r.totalBytes : r.total;
+  document.querySelectorAll('#resources .res-users').forEach(th => th.style.display = r.hasUsers ? '' : 'none');
+  $('#resources tbody').innerHTML = rows.length ? rows.slice(0, 100).map(x => `
+    <tr class="click" data-key="${esc(x.key)}">
+      <td class="res" title="${esc(resLabel(r.group, x.key))}">${esc(resLabel(r.group, x.key))}${x.probe && r.group === 'path' ? '<span class="badge b-probe">PROBE</span>' : ''}</td>
+      <td class="num">${fmtNum(x.requests)}</td>
+      <td title="${total ? pct(x[metric] / total) : ''} of ${r.sort === 'bytes' ? 'data' : 'requests'}"><div class="bar"><i style="width:${(x[metric] / max * 100).toFixed(1)}%"></i></div></td>
+      <td class="num">${fmtBytes(x.bytes_out)}</td>
+      ${r.hasUsers ? `<td class="num">${fmtNum(x.users)}</td>` : ''}
+      <td class="num ${x.errors ? 'warn' : 'muted'}">${fmtNum(x.errors)}</td>
+      <td class="num">${x.avg_ms.toFixed(0)}</td>
+    </tr>`).join('') : `<tr><td colspan="7" class="empty">No requests in this period.</td></tr>`;
+}
+async function openResource(path) {
+  state.res.open = path;
+  $('#r_title').textContent = path;
+  showDrawer($('#rdrawer'));
+  try { await loadResource(); } catch (e) { setStatus(e.message || e); }
+}
+function closeResource() { state.res.open = null; $('#rdrawer').classList.remove('open'); syncScrim(); }
+async function loadResource() {
+  if (!state.res.open) return;
+  const d = await api('api/resource', { path: state.res.open });
+  const sum = a => a.reduce((x, y) => x + y, 0);
+  $('#r_req').textContent = fmtNum(sum(d.requests));
+  $('#r_out').textContent = fmtBytes(sum(d.bytes_out));
+  $('#r_users').textContent = `${fmtNum(d.summary.users)} / ${fmtNum(d.summary.ips)}`;
+  const e = sum(d.errors); const re = $('#r_err'); re.textContent = fmtNum(e); re.className = 'v' + (e ? ' warn' : '');
+  const labels = d.buckets.map(t => label(t, d.bucket_secs));
+  const datasets = [{ label: 'Requests', data: d.requests, backgroundColor: PALETTE[0] }];
+  if (!resChart) {
+    resChart = new Chart($('#c_res'), { type: 'bar', data: { labels, datasets },
+      options: { maintainAspectRatio: false, animation: false,
+        scales: { x: { ticks: { maxTicksLimit: 8 }, grid: { display: false } }, y: { beginAtZero: true, ticks: { precision: 0 } } },
+        plugins: { legend: { display: false } } } });
+  } else { resChart.data.labels = labels; resChart.data.datasets = datasets; resChart.update(); }
+  $('#r_callers tbody').innerHTML = d.callers.length ? d.callers.map(c => {
+    const i = c.ipinfo;
+    return `<tr class="click" data-ident="${esc(c.ident)}">
+      <td><span class="mono">${esc(c.ident)}</span>${badges(i, { bot: c.bot })}${c.ip && c.ip !== c.ident ? `<div class="muted mono" style="font-size:11px">${esc(c.ip)}</div>` : ''}</td>
+      <td class="loc">${i && i.country ? `<span class="flag">${flag(i.country)}</span>` : ''}${esc(placeOf(i)) || '<span class="muted">–</span>'}</td>
+      <td class="org">${esc(i && !i.private ? i.org : '') || '<span class="muted">–</span>'}</td>
+      <td class="num">${fmtNum(c.n)}</td><td class="num">${fmtBytes(c.bytes_out)}</td>
+      <td class="muted">${fmtAgo(c.last)}</td></tr>`; }).join('')
+    : '<tr><td colspan="6" class="empty">No detailed rows in this period.</td></tr>';
+  const cls = c => c >= 500 ? 'bad' : c >= 400 ? 'warn' : '';
+  $('#r_status').innerHTML = d.statuses.map(x => `<span class="pill ${cls(x.status)}">${x.status} · ${fmtNum(x.n)}</span>`).join('') || '<span class="muted">–</span>';
+  $('#r_methods').innerHTML = d.methods.map(x => `<span class="pill">${esc(x.method)} · ${fmtNum(x.n)}</span>`).join('') || '<span class="muted">–</span>';
+  const devIcon = {phone: '📱', tablet: '📱', desktop: '💻', bot: '🤖', other: '❔'};
+  $('#r_clients').innerHTML = d.clients.map(x => `<span class="pill">${devIcon[x.device] || ''} ${esc(x.browser || '?')} · ${fmtNum(x.n)}</span>`).join('') || '<span class="muted">–</span>';
+  $('#r_refs tbody').innerHTML = d.referers.length ? d.referers.map(x => `<tr><td class="path" title="${esc(x.referer)}">${esc(x.referer)}</td><td class="num">${fmtNum(x.n)}</td></tr>`).join('')
+    : '<tr><td colspan="2" class="muted">None (typed in, bookmarks, apps or bots)</td></tr>';
+}
+
 async function refresh() {
   try {
-    await Promise.all([loadOverview(), loadUsers(), loadUser()]);
+    await Promise.all([loadOverview(), loadResources(), loadUsers(), loadUser(), loadResource()]);
     setStatus(null);
   } catch (e) { setStatus(e.message || e); }
 }
@@ -446,8 +576,29 @@ $('#users tbody').addEventListener('click', e => {
   const tr = e.target.closest('tr[data-ident]'); if (tr) openUser(tr.dataset.ident);
 });
 $('#d_close').addEventListener('click', closeUser);
-$('#scrim').addEventListener('click', closeUser);
-document.addEventListener('keydown', e => { if (e.key === 'Escape') closeUser(); });
+$('#r_close').addEventListener('click', closeResource);
+$('#scrim').addEventListener('click', closeTop);
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeTop(); });
+$('#d_paths tbody').addEventListener('click', e => { const tr = e.target.closest('tr[data-path]'); if (tr) openResource(tr.dataset.path); });
+$('#r_callers tbody').addEventListener('click', e => { const tr = e.target.closest('tr[data-ident]'); if (tr) openUser(tr.dataset.ident); });
+const segPick = (sel, attr, fn) => $(sel).addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  document.querySelectorAll(sel + ' button').forEach(x => x.classList.toggle('on', x === b));
+  fn(b.dataset[attr]);
+});
+const setGroup = g => { state.res.group = g; document.querySelectorAll('#resGroup button').forEach(x => x.classList.toggle('on', x.dataset.g === g)); };
+segPick('#resGroup', 'g', g => { state.res.group = g; state.res.ftype = state.res.fval = null; $('#resFilter').value = ''; loadResources().catch(e => setStatus(e.message)); });
+segPick('#resSort', 's', v => { state.res.sort = v; loadResources().catch(e => setStatus(e.message)); });
+$('#resFilter').addEventListener('input', renderResources);
+$('#resChip').addEventListener('click', e => { if (e.target.id === 'resChipX') { state.res.ftype = state.res.fval = null; loadResources().catch(err => setStatus(err.message)); } });
+$('#resources tbody').addEventListener('click', e => {
+  const tr = e.target.closest('tr[data-key]'); if (!tr) return;
+  const r = state.res, k = tr.dataset.key;
+  if (r.group === 'path') return openResource(k);
+  // folder / type row: drill into its paths
+  r.ftype = r.group; r.fval = k; setGroup('path'); $('#resFilter').value = '';
+  loadResources().catch(err => setStatus(err.message));
+});
 
 loadMeta().then(refresh); schedule();
 </script>

@@ -28,7 +28,7 @@ from psycopg2.extras import execute_values
 from config import load_config
 from enrich import GeoDB, classify_ua, is_probe
 
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 NFIELDS = 13
 MAXLEN = 2000  # truncate long paths / user agents / referers
 
@@ -63,6 +63,19 @@ ON CONFLICT (hour, vhost, country, asn, bot) DO UPDATE SET
   requests  = apache_traffic_geo_hourly.requests  + EXCLUDED.requests,
   bytes_in  = apache_traffic_geo_hourly.bytes_in  + EXCLUDED.bytes_in,
   bytes_out = apache_traffic_geo_hourly.bytes_out + EXCLUDED.bytes_out
+"""
+
+UPSERT_PATH = """
+INSERT INTO apache_traffic_path_hourly
+  (hour, vhost, path, bot, requests, bytes_in, bytes_out, errors, dur_us_sum, probe)
+VALUES %s
+ON CONFLICT (hour, vhost, path, bot) DO UPDATE SET
+  requests   = apache_traffic_path_hourly.requests   + EXCLUDED.requests,
+  bytes_in   = apache_traffic_path_hourly.bytes_in   + EXCLUDED.bytes_in,
+  bytes_out  = apache_traffic_path_hourly.bytes_out  + EXCLUDED.bytes_out,
+  errors     = apache_traffic_path_hourly.errors     + EXCLUDED.errors,
+  dur_us_sum = apache_traffic_path_hourly.dur_us_sum + EXCLUDED.dur_us_sum,
+  probe      = apache_traffic_path_hourly.probe OR EXCLUDED.probe
 """
 
 UPSERT_IP = """
@@ -175,6 +188,23 @@ def rollup_geo(rows):
         a[1] += r[R_IN]
         a[2] += r[R_OUT]
     return [(*k, *v) for k, v in agg.items()]
+
+
+PATH_MAX = 500  # longer paths are truncated in the rollup to bound its size
+
+
+def rollup_paths(rows):
+    """Aggregate into hourly (hour, vhost, path, bot) buckets."""
+    agg = defaultdict(lambda: [0, 0, 0, 0, 0, False])
+    for r in rows:
+        a = agg[(_hour(r[R_TS]), r[R_VHOST] or "", (r[R_PATH] or "(none)")[:PATH_MAX], r[R_BOT])]
+        a[0] += 1
+        a[1] += r[R_IN]
+        a[2] += r[R_OUT]
+        a[3] += 1 if r[R_STATUS] >= 400 else 0
+        a[4] += r[R_DUR]
+        a[5] = a[5] or r[R_PROBE]
+    return sorted((*k, *v) for k, v in agg.items())
 
 
 def rollup_ips(rows, geos):
@@ -316,6 +346,7 @@ class Writer(threading.Thread):
                 execute_values(cur, INSERT_RAW, rows, page_size=1000)
                 execute_values(cur, UPSERT_HOURLY, rollup(rows), page_size=1000)
                 execute_values(cur, UPSERT_GEO, rollup_geo(rows), page_size=1000)
+                execute_values(cur, UPSERT_PATH, rollup_paths(rows), page_size=1000)
                 ip_rows, asn_rows = rollup_ips(rows, geos)
                 # sorted keys -> consistent lock order between concurrent loggers (one per vhost/CustomLog)
                 ip_rows.sort(key=lambda x: x[0])
@@ -372,6 +403,12 @@ class Writer(threading.Thread):
                 if roll_days > 0:
                     cur.execute("DELETE FROM apache_traffic_hourly WHERE hour < now() - make_interval(days => %s)",
                                 (roll_days,))
+                    cur.execute("DELETE FROM apache_traffic_geo_hourly WHERE hour < now() - make_interval(days => %s)",
+                                (roll_days,))
+                path_days = int(self.cfg["PATH_RETENTION_DAYS"])
+                if path_days > 0:
+                    cur.execute("DELETE FROM apache_traffic_path_hourly WHERE hour < now() - make_interval(days => %s)",
+                                (path_days,))
             self.conn.commit()
         except psycopg2.Error as e:
             log.warning("prune failed: %s", str(e).strip())

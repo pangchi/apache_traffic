@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.3.0 — 2026-12-06
+
+### Top resources
+- New **Top resources** card: the most requested URLs across the site.
+  - Group by **Path**, **Folder** or **File type**, and rank by **Requests** or **Data**.
+  - Click a folder or type to drill into its paths (removable filter chip). There's also a quick filter box.
+  - Columns: requests with a share bar, data out, distinct users (1h / 24h), errors, average response time. Scanner paths carry a PROBE badge.
+- New **resource panel**, opened by clicking a path: requests over time, *who called it* (top 30 users / IPs with location and network), status codes, methods, clients and referrers.
+- User and resource panels link to each other: click a path in a user's Top paths, or a caller of a resource. Escape closes the top panel.
+- New table `apache_traffic_path_hourly`, an hourly per-path rollup (split bot / human) that keeps the 7d / 30d views fast. New `PATH_RETENTION_DAYS` setting (default 90), and long paths are truncated to 500 characters in the rollup.
+- New index `apache_requests (path, ts)` for the "who called it" lookups. On a large existing table the first install builds it once; logging is buffered while that happens.
+
+### Fixes
+- `apache_traffic_geo_hourly` (countries / networks) is now pruned with `ROLLUP_RETENTION_DAYS`. 1.2.0 never pruned it.
+
 ## 1.2.0 — 2026-12-05
 
 ### IP enrichment

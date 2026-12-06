@@ -20,6 +20,7 @@ DEFAULTS = {
     "SPOOL_MAX_MB": "500",
     "RAW_RETENTION_DAYS": "30",
     "ROLLUP_RETENTION_DAYS": "400",
+    "PATH_RETENTION_DAYS": "90",
     # Dashboard
     "DASH_HOST": "127.0.0.1",
     "DASH_PORT": "5999",
