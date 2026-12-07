@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.3.1 — 2026-12-07
+
+- No `chmod` needed any more. All docs and usage text say `sudo bash install.sh` (likewise `update.sh` and `geoip_update.sh`), and the scheduled jobs and internal calls run the scripts through `bash`, so nothing depends on the executable bit. GitHub web uploads drop that bit.
+- `install.sh` now rewrites `/etc/cron.d/apache-traffic` on every run, keeping the existing times, so changes to the scheduled commands reach installs that already exist.
+- The dashboard's "GeoIP not installed" hint shows the exact command to run.
+
 ## 1.3.0 — 2026-12-06
 
 ### Top resources

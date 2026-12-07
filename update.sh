@@ -5,9 +5,9 @@
 # installed one, installs it with install.sh --update. If the install or its health
 # check fails, the previous version is restored automatically.
 #
-#   sudo /opt/apache-traffic/update.sh           # update now if a newer version exists
-#   sudo /opt/apache-traffic/update.sh --check   # only report installed vs available
-#   sudo /opt/apache-traffic/update.sh --force   # reinstall what's on GitHub even if not newer
+#   sudo bash /opt/apache-traffic/update.sh           # update now if a newer version exists
+#   sudo bash /opt/apache-traffic/update.sh --check   # only report installed vs available
+#   sudo bash /opt/apache-traffic/update.sh --force   # reinstall what's on GitHub even if not newer
 #   (cron runs it nightly with --cron, which respects AUTO_UPDATE=0)
 #
 # Only a VERSION bump triggers an update (in dashboard.py) - commits without one are ignored,
@@ -26,7 +26,7 @@ log() { echo "$(date '+%F %T') update: $*"; }
 ver_of() { sed -n 's/^VERSION = "\(.*\)"/\1/p' "$1/dashboard.py" 2>/dev/null | head -1; }
 newer() { [ -n "$2" ] && [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -1)" = "$2" ]; }
 
-[ "$(id -u)" -eq 0 ] || { echo "run with sudo" >&2; exit 1; }
+[ "$(id -u)" -eq 0 ] || { echo "run with sudo: sudo bash $APP_DIR/update.sh" >&2; exit 1; }
 mkdir -p "$STATE_DIR"
 exec 9>"$STATE_DIR/update.lock"
 flock -n 9 || { log "another update is running"; exit 0; }

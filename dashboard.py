@@ -18,7 +18,7 @@ from flask import Flask, Response, jsonify, render_template, request
 
 from config import load_config
 
-VERSION = "1.3.0"
+VERSION = "1.3.1"
 
 cfg = load_config(sys.argv[1] if len(sys.argv) > 1 and not sys.argv[1].startswith("-") else None)
 app = Flask(__name__)

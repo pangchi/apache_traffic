@@ -24,7 +24,7 @@ import psycopg2
 
 from config import load_config
 
-VERSION = "1.3.0"
+VERSION = "1.3.1"
 log = logging.getLogger("apache-traffic-enricher")
 
 ABUSE_URL = "https://api.abuseipdb.com/api/v2/check"

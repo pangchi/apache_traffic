@@ -28,7 +28,7 @@ from psycopg2.extras import execute_values
 from config import load_config
 from enrich import GeoDB, classify_ua, is_probe
 
-VERSION = "1.3.0"
+VERSION = "1.3.1"
 NFIELDS = 13
 MAXLEN = 2000  # truncate long paths / user agents / referers
 

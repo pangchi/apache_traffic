@@ -2,8 +2,8 @@
 # Download / refresh the free DB-IP Lite databases (city + ASN, CC BY 4.0, published monthly).
 # Run by cron a few times a month; only downloads when a newer month is available.
 #
-#   sudo /opt/apache-traffic/geoip_update.sh            # update if needed
-#   sudo /opt/apache-traffic/geoip_update.sh --force    # re-download now
+#   sudo bash /opt/apache-traffic/geoip_update.sh            # update if needed
+#   sudo bash /opt/apache-traffic/geoip_update.sh --force    # re-download now
 #
 # The logger notices the new files within a minute - no restart needed.
 set -euo pipefail

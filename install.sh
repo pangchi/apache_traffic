@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
 # Apache Traffic Monitor - installer for Raspberry Pi OS (also any Debian/Ubuntu).
 #
-#   sudo ./install.sh                     install / upgrade (dashboard on 127.0.0.1:5999)
-#   sudo ./install.sh --lan               dashboard reachable on the LAN, login generated
-#   sudo ./install.sh --port 6000         different dashboard port
-#   sudo ./install.sh --abuseipdb-key KEY enable AbuseIPDB reputation checks
-#   sudo ./install.sh --no-auto-update    don't install new versions from GitHub automatically
-#   sudo ./install.sh --repo URL [--branch B]   update source (default github.com/pangchi/apache_traffic, main)
-#   sudo ./install.sh --no-local-db --dsn "host=10.0.0.5 dbname=apache_traffic user=... password=..."
-#   sudo ./install.sh --uninstall         remove app, Apache hook and services (keeps DB + config)
-#   sudo ./install.sh --uninstall --purge also drop the database, DB user, config, GeoIP data and logs
+#   sudo bash install.sh                     install / upgrade (dashboard on 127.0.0.1:5999)
+#   sudo bash install.sh --lan               dashboard reachable on the LAN, login generated
+#   sudo bash install.sh --port 6000         different dashboard port
+#   sudo bash install.sh --abuseipdb-key KEY enable AbuseIPDB reputation checks
+#   sudo bash install.sh --no-auto-update    don't install new versions from GitHub automatically
+#   sudo bash install.sh --repo URL [--branch B]   update source (default github.com/pangchi/apache_traffic, main)
+#   sudo bash install.sh --no-local-db --dsn "host=10.0.0.5 dbname=apache_traffic user=... password=..."
+#   sudo bash install.sh --uninstall         remove app, Apache hook and services (keeps DB + config)
+#   sudo bash install.sh --uninstall --purge also drop the database, DB user, config, GeoIP data and logs
 #
 # Safe to re-run: code is updated, the existing config.env (and passwords) are kept.
 # --update is used by update.sh: non-interactive, and fails if the new version is unhealthy.
@@ -71,7 +71,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-[ "$(id -u)" -eq 0 ] || die "run with sudo: sudo $0 $*"
+[ "$(id -u)" -eq 0 ] || die "run with sudo: sudo bash install.sh $*"
 [[ "$PORT" =~ ^[0-9]+$ ]] && [ "$PORT" -ge 1 ] && [ "$PORT" -le 65535 ] || die "bad port: $PORT"
 
 # Set KEY=VALUE in config.env (add if missing)
@@ -268,8 +268,8 @@ fi
 # ------------------------------------------------------------------ GeoIP databases (first time)
 if [ ! -f "$(get_conf GEOIP_CITY_DB)" ] || [ ! -f "$(get_conf GEOIP_ASN_DB)" ]; then
   c_info "Downloading GeoIP databases (DB-IP Lite, ~130 MB)…"
-  if "$APP_DIR/geoip_update.sh" >>"$LOG_DIR/geoip.log" 2>&1; then c_ok "GeoIP databases installed"
-  else c_warn "GeoIP download failed - location/ISP stays empty until $APP_DIR/geoip_update.sh succeeds (see $LOG_DIR/geoip.log)"; fi
+  if bash "$APP_DIR/geoip_update.sh" >>"$LOG_DIR/geoip.log" 2>&1; then c_ok "GeoIP databases installed"
+  else c_warn "GeoIP download failed - location/ISP stays empty until 'sudo bash $APP_DIR/geoip_update.sh' succeeds (see $LOG_DIR/geoip.log)"; fi
 fi
 
 # ------------------------------------------------------------------ services
@@ -331,19 +331,25 @@ else
 fi
 
 # ------------------------------------------------------------------ scheduled jobs
-M1=$((RANDOM % 60)); M2=$((RANDOM % 60)); H1=$((2 + RANDOM % 3))
-if [ ! -f /etc/cron.d/apache-traffic ]; then
-  cat >/etc/cron.d/apache-traffic <<EOF
+# keep the times of an existing schedule, otherwise pick random ones
+M1=""; H1=""; M2=""
+if [ -f /etc/cron.d/apache-traffic ]; then
+  read -r M1 H1 _ < <(grep -m1 'update.sh --cron' /etc/cron.d/apache-traffic) || true
+  read -r M2 _ < <(grep -m1 'geoip_update.sh' /etc/cron.d/apache-traffic) || true
+fi
+[[ "$M1" =~ ^[0-9]+$ ]] || M1=$((RANDOM % 60))
+[[ "$H1" =~ ^[0-9]+$ ]] || H1=$((2 + RANDOM % 3))
+[[ "$M2" =~ ^[0-9]+$ ]] || M2=$((RANDOM % 60))
+cat >/etc/cron.d/apache-traffic <<EOF
 # Apache Traffic Monitor (written by install.sh)
 SHELL=/bin/bash
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 # Auto-update from GitHub nightly (set AUTO_UPDATE=0 in $CONF to disable)
-$M1 $H1 * * * root $APP_DIR/update.sh --cron >>$LOG_DIR/update.log 2>&1
+$M1 $H1 * * * root bash $APP_DIR/update.sh --cron >>$LOG_DIR/update.log 2>&1
 # Refresh GeoIP databases (DB-IP Lite is published monthly)
-$M2 5 2,9,16,23 * * root $APP_DIR/geoip_update.sh >>$LOG_DIR/geoip.log 2>&1
+$M2 5 2,9,16,23 * * root bash $APP_DIR/geoip_update.sh >>$LOG_DIR/geoip.log 2>&1
 EOF
-  chmod 644 /etc/cron.d/apache-traffic
-fi
+chmod 644 /etc/cron.d/apache-traffic
 cat >/etc/logrotate.d/apache-traffic <<EOF
 $LOG_DIR/*.log {
     monthly

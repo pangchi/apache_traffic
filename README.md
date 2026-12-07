@@ -50,9 +50,11 @@ Enable it with `a2enmod remoteip`. The logger records Apache's client IP (`%a`),
 
 ```bash
 git clone https://github.com/pangchi/apache_traffic && cd apache_traffic
-sudo ./install.sh            # dashboard on http://127.0.0.1:5999 (Pi only)
-sudo ./install.sh --lan      # dashboard on http://<pi-ip>:5999 with a generated admin login
+sudo bash install.sh            # dashboard on http://127.0.0.1:5999 (Pi only)
+sudo bash install.sh --lan      # dashboard on http://<pi-ip>:5999 with a generated admin login
 ```
+
+Always run the scripts with `bash`, as above. That works whether or not the files are marked executable (GitHub web uploads and some zip tools drop that flag), so no `chmod` is ever needed. The scheduled jobs call them the same way.
 
 `install.sh` does the following:
 
@@ -199,14 +201,14 @@ Note: Apache logs a directory request by the file it actually served, so `/` app
 | Hostname | reverse DNS (enricher service), refreshed weekly | IP details, filter box |
 | **ABUSE n%** / **TOR** badges | AbuseIPDB (enricher service, optional) | users table, IP details |
 
-**GeoIP data.** `geoip_update.sh` downloads [DB-IP Lite](https://db-ip.com/db/lite.php) (free, CC BY 4.0, about 130 MB) to `/var/lib/apache-traffic/geoip/`. Cron refreshes it monthly, and the logger reloads the files within a minute without a restart. MaxMind GeoLite2 `.mmdb` files also work: point `GEOIP_CITY_DB` / `GEOIP_ASN_DB` at them. The dashboard footer carries the attribution DB-IP's license requires.
+**GeoIP data.** `geoip_update.sh` downloads [DB-IP Lite](https://db-ip.com/db/lite.php) (free, CC BY 4.0, about 130 MB) to `/var/lib/apache-traffic/geoip/`. Cron refreshes it monthly (run it by hand with `sudo bash /opt/apache-traffic/geoip_update.sh`), and the logger reloads the files within a minute without a restart. MaxMind GeoLite2 `.mmdb` files also work: point `GEOIP_CITY_DB` / `GEOIP_ASN_DB` at them. The dashboard footer carries the attribution DB-IP's license requires.
 
 **Accuracy.** Country is reliable. City is approximate and often wrong for mobile networks. VPNs, iCloud Private Relay and carrier NAT (many users behind one IP) all hide the real location. An IP identifies a network, not a person.
 
 **Probe detection** flags paths only. If your site really is WordPress or phpMyAdmin, those paths will be flagged too.
 
 **AbuseIPDB** is a community database of IPs reported for attacks.
-- Get a free API key at <https://www.abuseipdb.com/account/api>, then either run `sudo ./install.sh --abuseipdb-key KEY` or set `ABUSEIPDB_KEY` in `config.env` and `sudo systemctl restart apache-traffic-enricher`.
+- Get a free API key at <https://www.abuseipdb.com/account/api>, then either run `sudo bash install.sh --abuseipdb-key KEY` or set `ABUSEIPDB_KEY` in `config.env` and `sudo systemctl restart apache-traffic-enricher`.
 - The free plan allows 1,000 checks a day. The enricher stays under `ABUSEIPDB_DAILY_LIMIT` (900), caches each result for `ABUSEIPDB_CACHE_HOURS` (72 h), and checks probing, hosting and bot IPs first.
 - Each IP looked up is sent to AbuseIPDB. Without a key, nothing leaves the Pi except reverse-DNS queries, which you can turn off with `RDNS_ENABLED=0`.
 
@@ -220,13 +222,13 @@ Each night (a random time between 02:00 and 04:59), cron runs `update.sh --cron`
 4. If any step fails, the backup is reinstalled automatically.
 
 ```bash
-sudo /opt/apache-traffic/update.sh --check   # installed vs available
-sudo /opt/apache-traffic/update.sh           # update now
-sudo /opt/apache-traffic/update.sh --force   # reinstall what's on GitHub
+sudo bash /opt/apache-traffic/update.sh --check   # installed vs available
+sudo bash /opt/apache-traffic/update.sh           # update now
+sudo bash /opt/apache-traffic/update.sh --force   # reinstall what's on GitHub
 tail /var/log/apache-traffic/update.log
 ```
 
-To release a new version, bump `VERSION` in `dashboard.py` (and `logger.py` / `enricher.py`), add a CHANGELOG entry, and push to `main`. The repo must be public, or the Pi needs git credentials for it. To turn updates off, set `AUTO_UPDATE=0` in `config.env` or run `sudo ./install.sh --no-auto-update`.
+To release a new version, bump `VERSION` in `dashboard.py` (and `logger.py` / `enricher.py`), add a CHANGELOG entry, and push to `main`. The repo must be public, or the Pi needs git credentials for it. To turn updates off, set `AUTO_UPDATE=0` in `config.env` or run `sudo bash install.sh --no-auto-update`.
 
 ## Configuration (`/etc/apache-traffic/config.env`)
 

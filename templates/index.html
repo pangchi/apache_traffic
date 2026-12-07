@@ -543,7 +543,7 @@ async function loadMeta() {
     state.meta = m;
     const sel = $('#vhost');
     m.vhosts.filter(v => v).forEach(v => sel.insertAdjacentHTML('beforeend', `<option>${esc(v)}</option>`));
-    if (!m.geo) $('#geoNote').innerHTML = '<span class="warn">GeoIP database not installed yet (run geoip_update.sh)</span> · ';
+    if (!m.geo) $('#geoNote').innerHTML = '<span class="warn">GeoIP database not installed yet (run: sudo bash /opt/apache-traffic/geoip_update.sh)</span> · ';
     $('#abuseNote').innerHTML = m.abuseipdb ? ' · Reputation by <a href="https://www.abuseipdb.com" target="_blank" rel="noopener">AbuseIPDB</a>' : '';
   } catch (e) { setStatus(e.message || e); }
 }
